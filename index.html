@@ -28,6 +28,13 @@
       content: ''; position: absolute; left: 50%; bottom: -0.4em; margin-left: -0.4em;
       border: 0.4em solid transparent; border-bottom: 0; border-top-color: #fff;
     }
+    #over {
+      position: absolute; inset: 0; display: none; flex-direction: column; gap: 0.6em;
+      align-items: center; justify-content: center; background: #000b; text-align: center;
+    }
+    #overTitle { font-size: calc(var(--fs) * 2); color: #ffd34d; }
+    #overStats { font-size: var(--fs); }
+    #over .hint { font-size: calc(var(--fs) * 0.8); color: #fffa; }
     #help {
       position: absolute; bottom: 2%; width: 100%; text-align: center;
       font-size: calc(var(--fs) * 0.75); color: #fff9; text-shadow: 0 1px 0 #0008;
@@ -39,13 +46,20 @@
   <div id="stage">
     <canvas id="game"></canvas>
     <div id="hud">
+      <div><span id="hearts" style="color:#ff6b6b">♥♥♥</span> &nbsp; <span id="clock"></span></div>
       <div>bugs <span id="score">0</span> &nbsp; eggs <span id="eggs">0</span></div>
       <div id="stamina"><div id="staminaFill"></div></div>
       <div id="eggMeter"><div id="eggFill"></div></div>
     </div>
     <div id="bubble"></div>
+    <div id="over">
+      <div id="overTitle"></div>
+      <div id="overStats"></div>
+      <div class="hint">press Enter to hatch again</div>
+    </div>
     <div id="help">
-      <b>← →</b> walk &nbsp; <b>↓</b>+move sprint &nbsp; <b>↓</b> still: sit / lay &nbsp; <b>space</b> hop / flap &nbsp; <b>X</b> peck &nbsp; <b>Q</b> cluck &nbsp; <b>M</b> mute
+      <b>← →</b> walk &nbsp; <b>↓</b>+move sprint &nbsp; <b>↓</b> still: sit / lay &nbsp; <b>space</b> hop / flap &nbsp; <b>X</b> peck &nbsp; <b>Q</b> cluck &nbsp; <b>M</b> mute<br />
+      hide from hawks in bushes or the run · raccoons can't get into the run
     </div>
   </div>
   <script type="module" src="/src/main.ts"></script>

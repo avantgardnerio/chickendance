@@ -21,6 +21,11 @@ const eggsEl = document.getElementById('eggs')!;
 const eggMeterEl = document.getElementById('eggMeter')!;
 const eggFillEl = document.getElementById('eggFill')!;
 const bubbleEl = document.getElementById('bubble')!;
+const heartsEl = document.getElementById('hearts')!;
+const clockEl = document.getElementById('clock')!;
+const overEl = document.getElementById('over')!;
+const overTitleEl = document.getElementById('overTitle')!;
+const overStatsEl = document.getElementById('overStats')!;
 let scale = 1;
 
 function fit() {
@@ -65,7 +70,7 @@ type Pal = { body: string; shade: string; wing: string };
 const BUFF: Pal = { body: '#e9b65a', shade: '#c48a35', wing: '#a86f24' };
 
 const hen = {
-  x: 200, y: GROUND, vx: 0, vy: 0,
+  x: 460, y: GROUND, vx: 0, vy: 0,
   face: 1, onGround: true, flat: false,
   flaps: 0, stamina: 1,
   headX: 0,          // head offset; holds still in world then snaps (head stabilisation)
@@ -74,7 +79,9 @@ const hen = {
   food: 0,           // fills from bugs; at EGG_FOOD she can lay
   sitting: false, sitT: 0,
   sfxT: 0, idleT: 3,  // timers for repeating sounds and idle clucking
+  hearts: 3, hurtT: 0,
 };
+let gameOver = false;
 
 const EGG_FOOD = 6;
 const LAY_TIME = 3;
@@ -180,6 +187,15 @@ function updateHen(dt: number) {
     hen.peckT = 0.25;
     sfx.peck();
     const bx = hen.x + hen.face * 9;
+    // a brave hen can peck a raccoon on the nose
+    for (const r of raccoons) {
+      if (r.state !== 'stun' && r.state !== 'flee' && Math.abs(r.x - bx) < 12 && hen.y > GROUND - 20) {
+        r.state = 'stun';
+        r.t = 0;
+        r.vx = Math.sign(r.x - hen.x) * 120;
+        sfx.hiss();
+      }
+    }
     for (const b of bugs) {
       if (!b.dead && Math.abs(b.x - bx) < 7 && hen.onGround) {
         b.dead = true;
@@ -209,9 +225,35 @@ function updateHen(dt: number) {
   if (hen.onGround && !hen.flat && Math.floor(hen.legT / Math.PI) !== prevStep) sfx.step();
   hen.wingT += dt * 30;
   hen.flapAnim -= dt;
+  hen.hurtT -= dt;
+}
+
+function hurtHen(by: 'hawk' | 'raccoon', fromX: number) {
+  if (hen.hurtT > 0 || gameOver) return;
+  hen.hearts--;
+  hen.hurtT = 2;
+  hen.sitting = false;
+  hen.sitT = 0;
+  hen.vy = -200;
+  hen.vx = Math.sign(hen.x - fromX || 1) * 120;
+  hen.onGround = false;
+  for (let i = 0; i < 12; i++) {
+    feathers.push({ x: hen.x, y: hen.y - 8, vx: (Math.random() - 0.5) * 80, vy: -40 - Math.random() * 60, t: 0 });
+  }
+  sfx.hurt();
+  if (hen.hearts <= 0) {
+    gameOver = true;
+    overTitleEl.textContent = by === 'hawk' ? 'Carried off by a hawk!' : 'A raccoon got you!';
+    overStatsEl.textContent = `${score} bugs eaten · ${eggsLaid} eggs laid · ${daysSurvived} days survived`;
+    overEl.style.display = 'flex';
+    sfx.gameOver();
+  } else {
+    say(hen.hearts === 1 ? 'BAWK!! (one heart left!)' : 'BAWK!!', 1.5);
+  }
 }
 
 function drawChicken(x: number, y: number, face: number, p: Pal) {
+  if (hen.hurtT > 0 && Math.floor(hen.hurtT * 10) % 2) return; // blink while invulnerable
   ctx.save();
   // laying: hunker down, wiggle harder as the egg gets closer
   const strain = hen.sitT / LAY_TIME;
@@ -317,7 +359,8 @@ function updateHand(dt: number) {
   hand.t += dt;
   switch (hand.state) {
     case 'idle':
-      if (eggs.length && (hand.wait -= dt) <= 0) {
+      // the farmer only reaches in during daylight
+      if (eggs.length && (hand.wait -= dt) <= 0 && darkness() < 0.3) {
         hand.egg = eggs[0];
         hand.x = hand.egg.x;
         hand.state = 'down';
@@ -413,14 +456,291 @@ function drawBug(b: Bug) {
   }
 }
 
+// ---------- day & night ----------
+const CYCLE = 150;                       // seconds per full day
+const DUSK = 90, NIGHT = 100, DAWN = 140; // night lasts DUSK..CYCLE
+let clock = Number(new URLSearchParams(location.search).get('t') ?? 10) % CYCLE; // ?t=95 jumps to dusk
+let daysSurvived = 0;
+
+function darkness() {
+  if (clock < DUSK) return 0;
+  if (clock < NIGHT) return (clock - DUSK) / (NIGHT - DUSK);
+  if (clock < DAWN) return 1;
+  return 1 - (clock - DAWN) / (CYCLE - DAWN);
+}
+
+function updateClock(dt: number) {
+  const before = clock;
+  clock += dt;
+  if (before < DUSK && clock >= DUSK) say('getting dark… raccoons soon!', 3);
+  if (clock >= CYCLE) {
+    clock -= CYCLE;
+    daysSurvived++;
+    say(`morning! day ${daysSurvived + 1}`, 2.5);
+    sfx.cluck();
+  }
+}
+
+// ---------- hiding places ----------
+const RUN = { x0: 130, x1: 410 };         // fenced and netted: nothing gets in
+const COOP_X = 270;
+const BUSHES = [640, 1010, 1390, 1770, 2160, 2560, 2960];
+
+const inRun = (x: number) => x > RUN.x0 && x < RUN.x1;
+const inBush = (x: number) => BUSHES.some((b) => Math.abs(x - b) < 13);
+const hiddenFromHawk = () => inRun(hen.x) || (inBush(hen.x) && hen.y > GROUND - 6);
+const safeFromRaccoon = () => inRun(hen.x) || hen.y < GROUND - 28;
+
+// ---------- hawk ----------
+type Hawk = { state: 'circle' | 'windup' | 'dive' | 'leave'; x: number; y: number; vx: number; vy: number; t: number };
+let hawk: Hawk | null = null;
+let hawkWait = 20;
+
+function updateHawk(dt: number) {
+  if (!hawk) {
+    if (darkness() < 0.2 && (hawkWait -= dt) <= 0) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      hawk = { state: 'circle', x: hen.x + side * 260, y: 22, vx: 0, vy: 0, t: 0 };
+      sfx.screech();
+      say('hawk!', 1.5);
+    }
+    return;
+  }
+  const h = hawk;
+  h.t += dt;
+  switch (h.state) {
+    case 'circle': {
+      // lazy circles over the hen
+      const tx = hen.x + Math.sin(h.t * 0.9) * 70;
+      h.vx += (Math.sign(tx - h.x) * 90 - h.vx) * Math.min(1, dt * 2);
+      h.x += h.vx * dt;
+      h.y = 22 + Math.sin(h.t * 1.8) * 6;
+      if (h.t > 5 && Math.abs(h.x - hen.x) < 120 && !hiddenFromHawk() && Math.random() < dt * 1.5) {
+        h.state = 'windup';
+        h.t = 0;
+        sfx.screech();
+      }
+      if (h.t > 16 || darkness() > 0.3) { h.state = 'leave'; h.t = 0; }
+      break;
+    }
+    case 'windup':
+      // hangs in the air, wings flared — your cue to run for cover
+      h.vx *= Math.pow(0.05, dt);
+      h.x += h.vx * dt;
+      h.y -= 6 * dt;
+      if (h.t > 0.7) {
+        h.state = 'dive';
+        const dx = hen.x - h.x, dy = hen.y - 8 - h.y, d = Math.hypot(dx, dy);
+        h.vx = (dx / d) * 230;
+        h.vy = (dy / d) * 230;
+      }
+      break;
+    case 'dive': {
+      // homes in, but turns slowly enough that a quick sidestep works
+      const dx = hen.x - h.x, dy = hen.y - 8 - h.y, d = Math.hypot(dx, dy) || 1;
+      const k = Math.min(1, dt * 1.6);
+      h.vx += ((dx / d) * 240 - h.vx) * k;
+      h.vy += ((dy / d) * 240 - h.vy) * k;
+      h.x += h.vx * dt;
+      h.y += h.vy * dt;
+      if (hiddenFromHawk()) {
+        h.state = 'leave';
+        h.t = 0;
+        say('phew', 1);
+      } else if (d < 10) {
+        hurtHen('hawk', h.x);
+        h.state = 'leave';
+        h.t = 0;
+      } else if (h.y > GROUND - 6) {
+        h.state = 'leave';
+        h.t = 0;
+      }
+      break;
+    }
+    case 'leave':
+      h.vy += (-140 - h.vy) * Math.min(1, dt * 3);
+      h.vx += (Math.sign(h.vx || 1) * 150 - h.vx) * Math.min(1, dt * 2);
+      h.x += h.vx * dt;
+      h.y += h.vy * dt;
+      if (h.y < -40) {
+        hawk = null;
+        hawkWait = 15 + Math.random() * 20;
+      }
+      break;
+  }
+}
+
+function drawHawk() {
+  if (!hawk) return;
+  const h = hawk;
+  // shadow grows sharper as she drops
+  const lift = (GROUND - h.y) / GROUND;
+  ellipse(h.x, GROUND + 1, Math.round(8 + lift * 8), 1, `rgba(0,0,0,${0.35 - lift * 0.2})`);
+
+  ctx.save();
+  ctx.translate(Math.round(h.x), Math.round(h.y));
+  ctx.scale(h.vx < 0 ? -1 : 1, 1);
+  const brown = '#6b4226', dark = '#4a2c18', belly = '#eadfc4', tail = '#b5552b';
+  const tucked = h.state === 'dive';
+  if (tucked) {
+    ctx.rotate(Math.atan2(h.vy, Math.abs(h.vx)));
+    ellipse(0, 0, 7, 2, brown);
+    rect(-10, -1, 4, 3, tail);
+    rect(-5, -3, 8, 2, dark); // wings folded back
+  } else {
+    const flap = h.state === 'windup' ? -5 : Math.round(Math.sin(h.t * (h.state === 'leave' ? 14 : 3)) * 3);
+    // broad wings with fingered tips (seen side-on, so both wings fan out front and back)
+    rect(-4, -2 + flap, 9, 2, brown);
+    rect(-14, -1 + flap, 10, 2, brown); rect(5, -1 + flap, 10, 2, brown);
+    rect(-17, flap, 3, 1, dark); rect(15, flap, 3, 1, dark);
+    rect(-16, 1 + flap, 2, 1, dark); rect(14, 1 + flap, 2, 1, dark);
+    ellipse(0, 0, 6, 2, brown);
+    rect(-2, 1, 6, 1, belly);
+    rect(-10, -1, 4, 3, tail);
+    if (h.state === 'windup') { rect(-1, 3, 1, 2, '#e8a317'); rect(2, 3, 1, 2, '#e8a317'); } // talons out
+  }
+  rect(5, -2, 3, 3, dark);
+  rect(8, -1, 1, 2, '#e8c040'); // hooked beak
+  rect(6, -2, 1, 1, '#ffde59');
+  ctx.restore();
+}
+
+// ---------- raccoons ----------
+type Raccoon = { state: 'prowl' | 'chase' | 'stun' | 'flee'; x: number; vx: number; t: number; face: number; legT: number; goal: number };
+const raccoons: Raccoon[] = [];
+let raccoonWait = 3;
+
+function keepOutOfRun(r: Raccoon) {
+  if (r.x > RUN.x0 - 6 && r.x < RUN.x1 + 6) {
+    r.x = r.x < (RUN.x0 + RUN.x1) / 2 ? RUN.x0 - 6 : RUN.x1 + 6;
+    r.vx = 0;
+  }
+}
+
+function updateRaccoons(dt: number) {
+  const night = darkness() > 0.7;
+  if (night && raccoons.length < 2 && (raccoonWait -= dt) <= 0) {
+    let side = Math.random() < 0.5 ? -1 : 1;
+    let x = hen.x + side * (W / 2 + 40);
+    if (x < 10 || x > WORLD_W - 10 || inRun(x)) { side = -side; x = hen.x + side * (W / 2 + 40); }
+    x = Math.max(10, Math.min(WORLD_W - 10, x));
+    raccoons.push({ state: 'prowl', x, vx: 0, t: 0, face: -side, legT: 0, goal: hen.x });
+    raccoonWait = 8 + Math.random() * 8;
+    sfx.chitter();
+  }
+
+  for (const r of raccoons) {
+    r.t += dt;
+    if (!night && r.state !== 'flee') { r.state = 'flee'; r.t = 0; }
+    const toHen = hen.x - r.x;
+    switch (r.state) {
+      case 'prowl': {
+        // eggs left out overnight are fair game
+        const egg = eggs.find((e) => Math.abs(e.x - r.x) < 90);
+        if (egg) r.goal = egg.x;
+        else if (Math.abs(r.goal - r.x) < 4) r.goal = r.x + (Math.random() - 0.5) * 200;
+        r.vx = Math.sign(r.goal - r.x) * 28;
+        if (egg && Math.abs(egg.x - r.x) < 4) {
+          eggs.splice(eggs.indexOf(egg), 1);
+          sfx.chitter();
+        }
+        if (Math.abs(toHen) < 110 && !safeFromRaccoon()) { r.state = 'chase'; r.t = 0; sfx.chitter(); }
+        break;
+      }
+      case 'chase':
+        // faster than a walking hen, slower than a sprinting one
+        r.vx = Math.sign(toHen) * 95;
+        if (Math.abs(toHen) < 8 && hen.y > GROUND - 24) hurtHen('raccoon', r.x);
+        if (inRun(hen.x) || (r.t > 6 && Math.abs(toHen) > 150)) { r.state = 'prowl'; r.goal = r.x - Math.sign(toHen) * 60; }
+        break;
+      case 'stun':
+        r.vx *= Math.pow(0.02, dt);
+        if (r.t > 1.2) { r.state = 'prowl'; r.goal = r.x + Math.sign(r.x - hen.x) * 80; }
+        break;
+      case 'flee':
+        r.vx = Math.sign(r.x - hen.x || 1) * 110;
+        break;
+    }
+    r.x += r.vx * dt;
+    if (r.state !== 'flee') r.x = Math.max(6, Math.min(WORLD_W - 6, r.x));
+    keepOutOfRun(r);
+    if (Math.abs(r.vx) > 3) r.face = Math.sign(r.vx);
+    r.legT += Math.abs(r.vx) * dt * 0.3;
+  }
+  for (let i = raccoons.length - 1; i >= 0; i--) {
+    const r = raccoons[i];
+    if (r.state === 'flee' && Math.abs(r.x - camX - W / 2) > W) raccoons.splice(i, 1);
+  }
+}
+
+function drawRaccoon(r: Raccoon) {
+  ctx.save();
+  ctx.translate(Math.round(r.x), GROUND);
+  ctx.scale(r.face, 1);
+  const fur = '#7d7a76', dark = '#3b3936', light = '#c9c5bd';
+  const s = Math.abs(r.vx) > 3 ? Math.round(Math.sin(r.legT) * 2) : 0;
+  const hunch = r.state === 'chase' ? 1 : 0;
+  // legs
+  rect(-6 + s, -4, 2, 4, dark); rect(-3 - s, -4, 2, 4, dark);
+  rect(4 + s, -4, 2, 4, dark); rect(7 - s, -4, 2, 4, dark);
+  // ringed tail
+  for (let i = 0; i < 5; i++) rect(-13 + i * 2, -9 + Math.floor(i / 2), 2, 3, i % 2 ? dark : fur);
+  ellipse(0, -8 + hunch, 9, 4, fur);
+  rect(-6, -12 + hunch, 12, 1, dark);
+  // head with bandit mask
+  const hx = 8, hy = -12 + hunch * 2;
+  rect(hx, hy, 6, 5, light);
+  rect(hx, hy + 1, 6, 2, dark);
+  rect(hx + 6, hy + 3, 2, 2, light); rect(hx + 7, hy + 3, 1, 1, '#111');
+  rect(hx, hy - 2, 2, 2, fur); rect(hx + 4, hy - 2, 2, 2, fur);
+  if (r.state === 'stun') { rect(hx + 1, hy - 5, 1, 1, '#ffe14d'); rect(hx + 4, hy - 6, 1, 1, '#ffe14d'); }
+  ctx.restore();
+}
+
+// drawn after the night tint so they shine through the dark
+function drawRaccoonEyes() {
+  for (const r of raccoons) {
+    const ex = Math.round(r.x) + (r.face > 0 ? 10 : -12);
+    const ey = GROUND - 11 + (r.state === 'chase' ? 2 : 0);
+    rect(ex, ey, 1, 1, '#ffef7a');
+    rect(ex + 2, ey, 1, 1, '#ffef7a');
+  }
+}
+
+// ---------- feathers ----------
+const feathers: { x: number; y: number; vx: number; vy: number; t: number }[] = [];
+function updateFeathers(dt: number) {
+  for (const f of feathers) {
+    f.t += dt;
+    f.vy = Math.min(f.vy + 120 * dt, 18);
+    f.vx *= Math.pow(0.2, dt);
+    f.x += (f.vx + Math.sin(f.t * 5) * 12) * dt;
+    f.y += f.vy * dt;
+  }
+  for (let i = feathers.length - 1; i >= 0; i--) if (feathers[i].t > 3 || feathers[i].y > GROUND) feathers.splice(i, 1);
+}
+
 // ---------- world ----------
 let camX = 0;
 let score = 0;
 
+const STARS = Array.from({ length: 50 }, (_, i) => ({ x: (i * 97) % W, y: (i * 53) % 110, tw: i }));
+
 function drawWorld() {
-  // sky
+  // sky, fading through dusk to night
+  const d = darkness();
   rect(0, 0, W, H, '#8fd3ff');
   rect(0, 120, W, 60, '#b5e3ff');
+  if (d > 0) {
+    ctx.globalAlpha = Math.min(1, d * 1.6) * 0.6;
+    rect(0, 60, W, 120, '#ff9a5c'); // sunset glow
+    ctx.globalAlpha = d;
+    rect(0, 0, W, H, '#141a3a');
+    for (const s of STARS) if ((s.tw + Math.floor(clock * 2)) % 9) rect(s.x, s.y, 1, 1, '#fff');
+    ellipse(W - 60, 30, 7, 7, '#f4f1d0');
+    ellipse(W - 57, 28, 6, 6, '#141a3a');
+    ctx.globalAlpha = 1;
+  }
   // distant hills (parallax)
   ctx.fillStyle = '#7cbf6a';
   for (let i = -1; i < 6; i++) {
@@ -443,6 +763,47 @@ function drawWorld() {
   }
 }
 
+// coop and the run's back fence, drawn behind the chickens (in world coords)
+function drawRunBack() {
+  // dirt-scratched floor of the run
+  rect(RUN.x0, GROUND, RUN.x1 - RUN.x0, 3, '#7a5a36');
+  // coop on stilts with a ramp
+  const cx = COOP_X;
+  rect(cx + 4, GROUND - 14, 3, 14, '#5b3a2a'); rect(cx + 53, GROUND - 14, 3, 14, '#5b3a2a');
+  rect(cx, GROUND - 44, 60, 30, '#a33a2a');
+  for (let y = GROUND - 40; y < GROUND - 14; y += 5) rect(cx, y, 60, 1, '#8a2e21');
+  for (let i = 0; i < 9; i++) rect(cx - 4 + i, GROUND - 52 + i, 68 - i * 2, 1, '#5b3a2a'); // roof
+  rect(cx - 6, GROUND - 46, 72, 3, '#4a2e20');
+  rect(cx + 8, GROUND - 38, 10, 8, '#f6d77a'); rect(cx + 12, GROUND - 38, 1, 8, '#5b3a2a'); // window
+  rect(cx + 40, GROUND - 30, 10, 16, '#3a2218'); // pop door
+  for (let i = 0; i < 14; i++) rect(cx + 50 + i * 1.2, GROUND - 14 + i, 3, 1, '#9b7b52'); // ramp
+  // back posts
+  for (let x = RUN.x0; x <= RUN.x1; x += 35) rect(x, GROUND - 58, 2, 58, '#7d6040');
+}
+
+// chicken wire in front — you can see in, nothing can get in
+function drawRunFront() {
+  const top = GROUND - 60;
+  ctx.globalAlpha = 0.28;
+  for (let x = RUN.x0; x < RUN.x1; x += 4) {
+    for (let y = top; y < GROUND; y += 4) rect(x + ((y / 4) % 2) * 2, y, 1, 1, '#e8e8e8');
+  }
+  ctx.globalAlpha = 1;
+  rect(RUN.x0, top, RUN.x1 - RUN.x0, 2, '#9b7b52');
+  rect(RUN.x0 - 2, top, 4, 60, '#9b7b52');
+  rect(RUN.x1 - 2, top, 4, 60, '#9b7b52');
+}
+
+function drawBushes() {
+  for (const b of BUSHES) {
+    ellipse(b - 8, GROUND - 7, 8, 7, '#3f7d2a');
+    ellipse(b + 8, GROUND - 7, 8, 7, '#3f7d2a');
+    ellipse(b, GROUND - 11, 10, 9, '#4f9a34');
+    rect(b - 4, GROUND - 16, 2, 1, '#6dbb4a'); rect(b + 5, GROUND - 13, 2, 1, '#6dbb4a');
+    rect(b - 9, GROUND - 9, 1, 1, '#d64545'); rect(b + 6, GROUND - 6, 1, 1, '#d64545'); // berries
+  }
+}
+
 // HUD text lives in the DOM so it stays crisp over the pixel-scaled canvas
 let shownScore = -1;
 function drawHud() {
@@ -451,6 +812,9 @@ function drawHud() {
   eggsEl.textContent = String(eggsLaid);
   eggFillEl.style.width = `${Math.round((hen.food / EGG_FOOD) * 100)}%`;
   eggMeterEl.classList.toggle('ready', hen.food >= EGG_FOOD);
+  heartsEl.textContent = '♥'.repeat(Math.max(0, hen.hearts)) + '♡'.repeat(3 - Math.max(0, hen.hearts));
+  const d = darkness();
+  clockEl.textContent = d > 0.5 ? '☾ night' : clock > DUSK - 10 && d < 0.5 && clock < DAWN ? '☀ dusk soon' : `☀ day ${daysSurvived + 1}`;
   if (bubbleT > 0) {
     bubbleEl.style.display = 'block';
     bubbleEl.style.left = `${(hen.x - camX) * scale}px`;
@@ -466,9 +830,17 @@ function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
 
-  updateHen(dt);
+  if (gameOver) {
+    if (tapped('Enter', 'Space')) location.reload();
+  } else {
+    updateHen(dt);
+    updateClock(dt);
+    updateHawk(dt);
+    updateRaccoons(dt);
+  }
   updateBugs(dt);
   updateHand(dt);
+  updateFeathers(dt);
   bubbleT -= dt;
   pressed.clear();
   camX += (hen.x - W / 2 - camX) * Math.min(1, dt * 6);
@@ -477,7 +849,9 @@ function frame(now: number) {
   drawWorld();
   ctx.save();
   ctx.translate(-Math.round(camX), 0);
+  drawRunBack();
   for (const b of bugs) drawBug(b);
+  for (const r of raccoons) drawRaccoon(r);
   for (const e of eggs) {
     ellipse(e.x, GROUND - 3, 2, 3, '#fff6dc');
     rect(e.x - 1, GROUND - 5, 1, 1, '#fff');
@@ -488,8 +862,24 @@ function frame(now: number) {
     rect(hen.x - 8, hen.y - 24, 16, 2, '#0006');
     rect(hen.x - 8, hen.y - 24, 16 * (hen.sitT / LAY_TIME), 2, '#fff');
   }
+  drawBushes();
+  drawRunFront();
+  for (const f of feathers) rect(f.x, f.y, 2, 1, BUFF.body);
+  drawHawk();
   drawHand();
   ctx.restore();
+
+  // night tint over the world, with raccoon eyes glowing through it
+  const d = darkness();
+  if (d > 0) {
+    ctx.globalAlpha = d * 0.5;
+    rect(0, 0, W, H, '#0a1030');
+    ctx.globalAlpha = 1;
+    ctx.save();
+    ctx.translate(-Math.round(camX), 0);
+    drawRaccoonEyes();
+    ctx.restore();
+  }
   drawHud();
 
   requestAnimationFrame(frame);

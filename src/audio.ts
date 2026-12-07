@@ -132,4 +132,22 @@ export const sfx = {
   handGrab() { noise(0.08, 500, 0.4); tone({ type: 'triangle', f0: 160, f1: 80, dur: 0.1, vol: 0.4 }); },
   grubsDrop() { for (let i = 0; i < 4; i++) tone({ type: 'sine', f0: jitter(900), f1: 400, dur: 0.05, vol: 0.2, at: 0.15 + i * 0.05 }); },
   handAway() { noise(0.7, 900, 0.2, 0, 200); },
+
+  // red-tailed hawk: a hoarse, descending "kee-eeeer"
+  screech() {
+    tone({ type: 'sawtooth', f0: 2600, fPeak: 3100, f1: 1400, dur: 0.9, vol: 0.25, formant: 2400, q: 2 });
+    noise(0.9, 3000, 0.12, 0, 1500);
+  },
+  chitter() {
+    for (let i = 0; i < 5; i++) tone({ type: 'square', f0: jitter(1500), f1: 900, dur: 0.04, vol: 0.15, at: i * 0.06, formant: 1600 });
+  },
+  hiss() { noise(0.35, 4000, 0.3, 0, 2500); },
+  hurt() {
+    bawk(0, 1.5, 0.15);
+    bawk(0.14, 1.7, 0.25);
+    noise(0.3, 1500, 0.25, 0, 500); // feathers everywhere
+  },
+  gameOver() {
+    [523, 440, 349, 262].forEach((f, i) => tone({ type: 'triangle', f0: f, f1: f * 0.97, dur: 0.35, vol: 0.3, at: 0.4 + i * 0.3 }));
+  },
 };
