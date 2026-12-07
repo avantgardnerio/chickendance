@@ -147,6 +147,39 @@ export const sfx = {
     bawk(0.14, 1.7, 0.25);
     noise(0.3, 1500, 0.25, 0, 500); // feathers everywhere
   },
+  // big fluffy dog: a deep "ruh-WOOF"
+  woof() {
+    tone({ type: 'sawtooth', f0: 160, f1: 140, dur: 0.06, vol: 0.4, formant: 500, q: 3 });
+    tone({ type: 'sawtooth', f0: jitter(240), fPeak: 300, f1: 130, dur: 0.2, vol: 0.7, at: 0.06, formant: 650, q: 2 });
+    noise(0.15, 700, 0.15, 0.06, 300);
+  },
+  peep() {
+    tone({ type: 'sine', f0: jitter(3200), fPeak: 4200, f1: 3000, dur: 0.09, vol: 0.12 });
+  },
+  crack() {
+    noise(0.05, 3500, 0.4);
+    noise(0.06, 2500, 0.3, 0.12);
+    tone({ type: 'sine', f0: 3400, fPeak: 4400, f1: 3200, dur: 0.1, vol: 0.18, at: 0.3 }); // first peep
+  },
+  // cock-a-doodle-doooo: four syllables, the last one long and wobbly
+  crow() {
+    const sy: [number, number, number, number][] = [
+      // at, start, peak, len
+      [0, 500, 620, 0.12],
+      [0.16, 620, 760, 0.12],
+      [0.32, 700, 900, 0.16],
+      [0.52, 800, 1000, 0.75],
+    ];
+    for (const [at, f0, peak, len] of sy) {
+      tone({ type: 'sawtooth', f0, fPeak: peak, f1: f0 * 0.75, dur: len, vol: 0.55, at, formant: 1400, q: 2 });
+      tone({ type: 'square', f0: f0 * 2, fPeak: peak * 2, f1: f0 * 1.5, dur: len, vol: 0.06, at });
+    }
+  },
+  // the food call: quick, low "tuk"
+  tuk() { tone({ type: 'sawtooth', f0: jitter(380), f1: 260, dur: 0.05, vol: 0.35, formant: 800, q: 4 }); },
+  alarm() {
+    tone({ type: 'sawtooth', f0: 600, fPeak: 1300, f1: 1100, dur: 0.45, vol: 0.45, formant: 1500, q: 2 });
+  },
   gameOver() {
     [523, 440, 349, 262].forEach((f, i) => tone({ type: 'triangle', f0: f, f1: f * 0.97, dur: 0.35, vol: 0.3, at: 0.4 + i * 0.3 }));
   },

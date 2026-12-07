@@ -35,6 +35,10 @@
     #overTitle { font-size: calc(var(--fs) * 2); color: #ffd34d; }
     #overStats { font-size: var(--fs); }
     #over .hint { font-size: calc(var(--fs) * 0.8); color: #fffa; }
+    .pop {
+      position: absolute; transform: translate(-50%, -100%); pointer-events: none;
+      font-size: var(--fs); text-shadow: 0 1px 0 #000, 0 0 3px #000; white-space: nowrap;
+    }
     #help {
       position: absolute; bottom: 2%; width: 100%; text-align: center;
       font-size: calc(var(--fs) * 0.75); color: #fff9; text-shadow: 0 1px 0 #0008;
@@ -59,7 +63,7 @@
     </div>
     <div id="help">
       <b>← →</b> walk &nbsp; <b>↓</b>+move sprint &nbsp; <b>↓</b> still: sit / lay &nbsp; <b>space</b> hop / flap &nbsp; <b>X</b> peck &nbsp; <b>Q</b> cluck (call flock) &nbsp; <b>M</b> mute<br />
-      hide from hawks in bushes or the run · raccoons can't get into the run
+      hide from hawks in bushes or the run · lay in the nest box under the coop to hatch chicks
     </div>
   </div>
   <script type="module" src="/src/main.ts"></script>
