@@ -22,6 +22,7 @@ const eggMeterEl = document.getElementById('eggMeter')!;
 const eggFillEl = document.getElementById('eggFill')!;
 const bubbleEl = document.getElementById('bubble')!;
 const heartsEl = document.getElementById('hearts')!;
+const flockEl = document.getElementById('flock')!;
 const clockEl = document.getElementById('clock')!;
 const overEl = document.getElementById('over')!;
 const overTitleEl = document.getElementById('overTitle')!;
@@ -69,17 +70,28 @@ function ellipse(cx: number, cy: number, rx: number, ry: number, c: string) {
 type Pal = { body: string; shade: string; wing: string };
 const BUFF: Pal = { body: '#e9b65a', shade: '#c48a35', wing: '#a86f24' };
 
+// everything drawChicken needs; the player and the flock both have these
+type Bird = {
+  x: number; y: number; vx: number; vy: number;
+  face: number; onGround: boolean; flat: boolean;
+  headX: number;     // head offset; holds still in world then snaps (head stabilisation)
+  legT: number; wingT: number; flapAnim: number;
+  peckT: number; sitting: boolean; sitT: number; hurtT: number;
+  pal: Pal;
+};
+
 const hen = {
   x: 460, y: GROUND, vx: 0, vy: 0,
   face: 1, onGround: true, flat: false,
   flaps: 0, stamina: 1,
-  headX: 0,          // head offset; holds still in world then snaps (head stabilisation)
+  headX: 0,
   legT: 0, wingT: 0, flapAnim: 0,
   peckT: 0,
   food: 0,           // fills from bugs; at EGG_FOOD she can lay
   sitting: false, sitT: 0,
   sfxT: 0, idleT: 3,  // timers for repeating sounds and idle clucking
   hearts: 3, hurtT: 0,
+  pal: BUFF,
 };
 let gameOver = false;
 
@@ -179,6 +191,7 @@ function updateHen(dt: number) {
   if (tapped('KeyQ') || (hen.idleT <= 0 && hen.onGround && !hen.sitting)) {
     sfx.cluck();
     hen.idleT = 4 + Math.random() * 6;
+    if (tapped('KeyQ')) rallyFlock();
   }
   if (hen.onGround && !hen.flat) hen.stamina = Math.min(1, hen.stamina + dt * 0.3);
 
@@ -187,9 +200,18 @@ function updateHen(dt: number) {
     hen.peckT = 0.25;
     sfx.peck();
     const bx = hen.x + hen.face * 9;
-    // a brave hen can peck a raccoon on the nose
+    // a brave hen can peck a raccoon on the nose — and make it drop a flockmate
     for (const r of raccoons) {
-      if (r.state !== 'stun' && r.state !== 'flee' && Math.abs(r.x - bx) < 12 && hen.y > GROUND - 20) {
+      const reach = r.carry ? 18 : 12;
+      if (r.state !== 'stun' && (r.state !== 'flee' || r.carry) && Math.abs(r.x - bx) < reach && hen.y > GROUND - 20) {
+        if (r.carry) {
+          const f = r.carry;
+          f.state = 'roost';
+          f.y = GROUND;
+          f.vy = -150;
+          say(`saved ${f.name}!`, 2);
+          r.carry = null;
+        }
         r.state = 'stun';
         r.t = 0;
         r.vx = Math.sign(r.x - hen.x) * 120;
@@ -238,13 +260,14 @@ function hurtHen(by: 'hawk' | 'raccoon', fromX: number) {
   hen.vx = Math.sign(hen.x - fromX || 1) * 120;
   hen.onGround = false;
   for (let i = 0; i < 12; i++) {
-    feathers.push({ x: hen.x, y: hen.y - 8, vx: (Math.random() - 0.5) * 80, vy: -40 - Math.random() * 60, t: 0 });
+    feathers.push({ x: hen.x, y: hen.y - 8, vx: (Math.random() - 0.5) * 80, vy: -40 - Math.random() * 60, t: 0, c: BUFF.body });
   }
   sfx.hurt();
   if (hen.hearts <= 0) {
     gameOver = true;
     overTitleEl.textContent = by === 'hawk' ? 'Carried off by a hawk!' : 'A raccoon got you!';
-    overStatsEl.textContent = `${score} bugs eaten · ${eggsLaid} eggs laid · ${daysSurvived} days survived`;
+    const left = flock.filter((f) => f.state !== 'gone').length;
+    overStatsEl.textContent = `${score} bugs eaten · ${eggsLaid} eggs laid · ${daysSurvived} days survived · ${left}/${flock.length} of the flock safe`;
     overEl.style.display = 'flex';
     sfx.gameOver();
   } else {
@@ -252,14 +275,15 @@ function hurtHen(by: 'hawk' | 'raccoon', fromX: number) {
   }
 }
 
-function drawChicken(x: number, y: number, face: number, p: Pal) {
+function drawChicken(hen: Bird) {
   if (hen.hurtT > 0 && Math.floor(hen.hurtT * 10) % 2) return; // blink while invulnerable
+  const p = hen.pal;
   ctx.save();
   // laying: hunker down, wiggle harder as the egg gets closer
   const strain = hen.sitT / LAY_TIME;
   const wiggle = strain > 0 ? Math.round(Math.sin(hen.wingT * (0.5 + strain)) * strain * 1.5) : 0;
-  ctx.translate(Math.round(x) + wiggle, Math.round(y) + (hen.sitting ? 3 : 0));
-  ctx.scale(face, 1);
+  ctx.translate(Math.round(hen.x) + wiggle, Math.round(hen.y) + (hen.sitting ? 3 : 0));
+  ctx.scale(hen.face, 1);
   const moving = Math.abs(hen.vx) > 5;
 
   // legs
@@ -488,11 +512,36 @@ const BUSHES = [640, 1010, 1390, 1770, 2160, 2560, 2960];
 
 const inRun = (x: number) => x > RUN.x0 && x < RUN.x1;
 const inBush = (x: number) => BUSHES.some((b) => Math.abs(x - b) < 13);
-const hiddenFromHawk = () => inRun(hen.x) || (inBush(hen.x) && hen.y > GROUND - 6);
-const safeFromRaccoon = () => inRun(hen.x) || hen.y < GROUND - 28;
+const hiddenFromHawk = (b: Bird) => inRun(b.x) || (inBush(b.x) && b.y > GROUND - 6);
+const safeFromRaccoon = (b: Bird) => inRun(b.x) || b.y < GROUND - 28;
+
+// everyone a predator might go after
+const prey = (): Bird[] => [hen, ...flock.filter((f) => f.state !== 'gone')];
+
+function nearestPrey(x: number, ok: (b: Bird) => boolean): Bird | null {
+  let best: Bird | null = null;
+  for (const b of prey()) if (ok(b) && (!best || Math.abs(b.x - x) < Math.abs(best.x - x))) best = b;
+  return best;
+}
+
+// returns the flock hen if one was snatched, so the predator can carry her off
+function catchBird(b: Bird, by: 'hawk' | 'raccoon', fromX: number): FlockHen | null {
+  if (b === hen) { hurtHen(by, fromX); return null; }
+  const f = b as FlockHen;
+  f.state = 'gone';
+  for (let i = 0; i < 10; i++) {
+    feathers.push({ x: f.x, y: f.y - 8, vx: (Math.random() - 0.5) * 80, vy: -40 - Math.random() * 60, t: 0, c: f.pal.body });
+  }
+  sfx.hurt();
+  say(`${f.name} was taken!`, 2.5);
+  return f;
+}
 
 // ---------- hawk ----------
-type Hawk = { state: 'circle' | 'windup' | 'dive' | 'leave'; x: number; y: number; vx: number; vy: number; t: number };
+type Hawk = {
+  state: 'circle' | 'windup' | 'dive' | 'leave'; x: number; y: number; vx: number; vy: number; t: number;
+  target: Bird; carry: FlockHen | null;
+};
 let hawk: Hawk | null = null;
 let hawkWait = 20;
 
@@ -500,9 +549,10 @@ function updateHawk(dt: number) {
   if (!hawk) {
     if (darkness() < 0.2 && (hawkWait -= dt) <= 0) {
       const side = Math.random() < 0.5 ? -1 : 1;
-      hawk = { state: 'circle', x: hen.x + side * 260, y: 22, vx: 0, vy: 0, t: 0 };
+      hawk = { state: 'circle', x: hen.x + side * 260, y: 22, vx: 0, vy: 0, t: 0, target: hen, carry: null };
       sfx.screech();
       say('hawk!', 1.5);
+      scatterFlock();
     }
     return;
   }
@@ -510,15 +560,17 @@ function updateHawk(dt: number) {
   h.t += dt;
   switch (h.state) {
     case 'circle': {
-      // lazy circles over the hen
-      const tx = hen.x + Math.sin(h.t * 0.9) * 70;
+      // lazy circles over the chickens, eyeing whoever is out in the open
+      h.target = nearestPrey(h.x, (b) => !hiddenFromHawk(b)) ?? hen;
+      const tx = h.target.x + Math.sin(h.t * 0.9) * 70;
       h.vx += (Math.sign(tx - h.x) * 90 - h.vx) * Math.min(1, dt * 2);
       h.x += h.vx * dt;
       h.y = 22 + Math.sin(h.t * 1.8) * 6;
-      if (h.t > 5 && Math.abs(h.x - hen.x) < 120 && !hiddenFromHawk() && Math.random() < dt * 1.5) {
+      if (h.t > 5 && Math.abs(h.x - h.target.x) < 120 && !hiddenFromHawk(h.target) && Math.random() < dt * 1.5) {
         h.state = 'windup';
         h.t = 0;
         sfx.screech();
+        scatterFlock();
       }
       if (h.t > 16 || darkness() > 0.3) { h.state = 'leave'; h.t = 0; }
       break;
@@ -530,25 +582,26 @@ function updateHawk(dt: number) {
       h.y -= 6 * dt;
       if (h.t > 0.7) {
         h.state = 'dive';
-        const dx = hen.x - h.x, dy = hen.y - 8 - h.y, d = Math.hypot(dx, dy);
+        const dx = h.target.x - h.x, dy = h.target.y - 8 - h.y, d = Math.hypot(dx, dy);
         h.vx = (dx / d) * 230;
         h.vy = (dy / d) * 230;
       }
       break;
     case 'dive': {
       // homes in, but turns slowly enough that a quick sidestep works
-      const dx = hen.x - h.x, dy = hen.y - 8 - h.y, d = Math.hypot(dx, dy) || 1;
+      const t = h.target;
+      const dx = t.x - h.x, dy = t.y - 8 - h.y, d = Math.hypot(dx, dy) || 1;
       const k = Math.min(1, dt * 1.6);
       h.vx += ((dx / d) * 240 - h.vx) * k;
       h.vy += ((dy / d) * 240 - h.vy) * k;
       h.x += h.vx * dt;
       h.y += h.vy * dt;
-      if (hiddenFromHawk()) {
+      if (hiddenFromHawk(t) || (t !== hen && (t as FlockHen).state === 'gone')) {
         h.state = 'leave';
         h.t = 0;
-        say('phew', 1);
+        if (t === hen) say('phew', 1);
       } else if (d < 10) {
-        hurtHen('hawk', h.x);
+        h.carry = catchBird(t, 'hawk', h.x);
         h.state = 'leave';
         h.t = 0;
       } else if (h.y > GROUND - 6) {
@@ -597,16 +650,27 @@ function drawHawk() {
     ellipse(0, 0, 6, 2, brown);
     rect(-2, 1, 6, 1, belly);
     rect(-10, -1, 4, 3, tail);
-    if (h.state === 'windup') { rect(-1, 3, 1, 2, '#e8a317'); rect(2, 3, 1, 2, '#e8a317'); } // talons out
+    if (h.state === 'windup' || h.carry) { rect(-1, 3, 1, 2, '#e8a317'); rect(2, 3, 1, 2, '#e8a317'); } // talons out
   }
   rect(5, -2, 3, 3, dark);
   rect(8, -1, 1, 2, '#e8c040'); // hooked beak
   rect(6, -2, 1, 1, '#ffde59');
   ctx.restore();
+  if (h.carry) dangle(h.carry, h.x, h.y + 18);
+}
+
+// a snatched hen, flapping helplessly as she's carried off
+function dangle(f: FlockHen, x: number, y: number) {
+  f.x = x; f.y = y; f.onGround = false; f.flapAnim = 1; f.sitting = false; f.flat = false;
+  f.wingT += 0.5;
+  drawChicken(f);
 }
 
 // ---------- raccoons ----------
-type Raccoon = { state: 'prowl' | 'chase' | 'stun' | 'flee'; x: number; vx: number; t: number; face: number; legT: number; goal: number };
+type Raccoon = {
+  state: 'prowl' | 'chase' | 'stun' | 'flee'; x: number; vx: number; t: number; face: number; legT: number; goal: number;
+  target: Bird; carry: FlockHen | null;
+};
 const raccoons: Raccoon[] = [];
 let raccoonWait = 3;
 
@@ -624,7 +688,7 @@ function updateRaccoons(dt: number) {
     let x = hen.x + side * (W / 2 + 40);
     if (x < 10 || x > WORLD_W - 10 || inRun(x)) { side = -side; x = hen.x + side * (W / 2 + 40); }
     x = Math.max(10, Math.min(WORLD_W - 10, x));
-    raccoons.push({ state: 'prowl', x, vx: 0, t: 0, face: -side, legT: 0, goal: hen.x });
+    raccoons.push({ state: 'prowl', x, vx: 0, t: 0, face: -side, legT: 0, goal: hen.x, target: hen, carry: null });
     raccoonWait = 8 + Math.random() * 8;
     sfx.chitter();
   }
@@ -632,7 +696,7 @@ function updateRaccoons(dt: number) {
   for (const r of raccoons) {
     r.t += dt;
     if (!night && r.state !== 'flee') { r.state = 'flee'; r.t = 0; }
-    const toHen = hen.x - r.x;
+    const toHen = r.target.x - r.x;
     switch (r.state) {
       case 'prowl': {
         // eggs left out overnight are fair game
@@ -644,15 +708,25 @@ function updateRaccoons(dt: number) {
           eggs.splice(eggs.indexOf(egg), 1);
           sfx.chitter();
         }
-        if (Math.abs(toHen) < 110 && !safeFromRaccoon()) { r.state = 'chase'; r.t = 0; sfx.chitter(); }
+        const victim = nearestPrey(r.x, (b) => Math.abs(b.x - r.x) < 110 && !safeFromRaccoon(b));
+        if (victim) { r.target = victim; r.state = 'chase'; r.t = 0; sfx.chitter(); }
         break;
       }
-      case 'chase':
+      case 'chase': {
         // faster than a walking hen, slower than a sprinting one
+        const t = r.target;
         r.vx = Math.sign(toHen) * 95;
-        if (Math.abs(toHen) < 8 && hen.y > GROUND - 24) hurtHen('raccoon', r.x);
-        if (inRun(hen.x) || (r.t > 6 && Math.abs(toHen) > 150)) { r.state = 'prowl'; r.goal = r.x - Math.sign(toHen) * 60; }
+        if (Math.abs(toHen) < 8 && t.y > GROUND - 24) {
+          r.carry = catchBird(t, 'raccoon', r.x);
+          if (r.carry) { r.state = 'flee'; r.t = 0; } // drags her off into the woods
+        }
+        const lost = t !== hen && (t as FlockHen).state === 'gone';
+        if (r.state === 'chase' && (lost || inRun(t.x) || (r.t > 6 && Math.abs(toHen) > 150))) {
+          r.state = 'prowl';
+          r.goal = r.x - Math.sign(toHen) * 60;
+        }
         break;
+      }
       case 'stun':
         r.vx *= Math.pow(0.02, dt);
         if (r.t > 1.2) { r.state = 'prowl'; r.goal = r.x + Math.sign(r.x - hen.x) * 80; }
@@ -674,6 +748,7 @@ function updateRaccoons(dt: number) {
 }
 
 function drawRaccoon(r: Raccoon) {
+  if (r.carry) dangle(r.carry, r.x + r.face * 12, GROUND - 4);
   ctx.save();
   ctx.translate(Math.round(r.x), GROUND);
   ctx.scale(r.face, 1);
@@ -707,8 +782,131 @@ function drawRaccoonEyes() {
   }
 }
 
+// ---------- the flock ----------
+type FlockHen = Bird & {
+  name: string;
+  state: 'follow' | 'flee' | 'roost' | 'gone';
+  slot: number;      // how far behind the leader she likes to trail
+  goal: number;
+  busyT: number;     // time left scratching/pecking before moving on
+  layT: number;      // countdown to her next egg
+  hopT: number;
+};
+
+const BREEDS: [string, Pal][] = [
+  ['Henrietta', { body: '#f4f1ea', shade: '#d6d0c4', wing: '#bdb5a6' }], // white leghorn
+  ['Pepper', { body: '#2d2f38', shade: '#1d1e25', wing: '#3e4a5c' }],    // black australorp, green sheen
+  ['Dot', { body: '#9a9a9a', shade: '#5e5e5e', wing: '#d8d8d8' }],       // barred rock
+  ['Nugget', { body: '#9b3d22', shade: '#7a2c17', wing: '#5c2010' }],    // rhode island red
+];
+
+const flock: FlockHen[] = BREEDS.map(([name, pal], i) => ({
+  x: hen.x - 20 - i * 14, y: GROUND, vx: 0, vy: 0, face: 1, onGround: true, flat: false,
+  headX: 0, legT: i, wingT: i, flapAnim: 0, peckT: 0, sitting: false, sitT: 0, hurtT: 0, pal,
+  name, state: 'follow', slot: 16 + i * 13, goal: hen.x, busyT: 0,
+  layT: 30 + Math.random() * 40, hopT: 3 + Math.random() * 8,
+}));
+
+function rallyFlock() {
+  if (darkness() > 0.3) return; // nobody leaves the roost at night
+  for (const f of flock) if (f.state !== 'gone') { f.state = 'follow'; f.busyT = 0; }
+}
+
+// the hawk's shadow sends everyone running for the nearest cover
+function scatterFlock() {
+  for (const f of flock) {
+    if (f.state !== 'follow') continue;
+    f.state = 'flee';
+    const spots = [...BUSHES, (RUN.x0 + RUN.x1) / 2];
+    f.goal = spots.reduce((a, b) => (Math.abs(b - f.x) < Math.abs(a - f.x) ? b : a));
+    f.busyT = 0;
+  }
+}
+
+function updateFlock(dt: number) {
+  const night = darkness() > 0.3;
+  const runMid = (RUN.x0 + RUN.x1) / 2;
+  for (const f of flock) {
+    if (f.state === 'gone') continue;
+    if (night && f.state !== 'roost') { f.state = 'roost'; f.goal = runMid - 60 + f.slot * 2.2; f.busyT = 0; }
+    if (!night && f.state === 'roost') f.state = 'follow';
+    if (f.state === 'flee' && !hawk) f.state = 'follow';
+
+    let speed = 0;
+    if (f.state === 'follow') {
+      // trail behind the leader, wander a little, stop to scratch
+      if (f.busyT <= 0) f.goal = hen.x - hen.face * f.slot + Math.sin(hen.legT * 0.05 + f.slot) * 6;
+      const gap = Math.abs(f.goal - f.x);
+      speed = gap > 70 ? 140 : gap > 6 ? 50 : 0;
+      if (gap < 8 && f.busyT <= 0 && Math.random() < dt * 0.6) f.busyT = 1 + Math.random() * 2;
+    } else {
+      // fleeing or heading to roost: get there fast
+      speed = Math.abs(f.goal - f.x) > 4 ? (f.state === 'flee' ? 140 : 70) : 0;
+    }
+
+    const dir = Math.sign(f.goal - f.x);
+    if (speed && f.busyT <= 0 && !f.sitting) {
+      f.vx += (dir * speed - f.vx) * Math.min(1, dt * 6);
+      f.face = dir;
+    } else {
+      f.vx *= Math.pow(0.001, dt);
+    }
+    f.flat = Math.abs(f.vx) > 90 && f.onGround;
+
+    // scratching and pecking about, and eating any bug she happens to hit
+    f.busyT -= dt;
+    if (f.busyT > 0 && f.peckT <= -0.4 && Math.random() < dt * 3) {
+      f.peckT = 0.25;
+      const bx = f.x + f.face * 9;
+      const bug = bugs.find((b) => !b.dead && Math.abs(b.x - bx) < 6);
+      if (bug && Math.random() < 0.5) bug.dead = true;
+    }
+    f.peckT -= dt;
+
+    // random cartoon hops
+    if ((f.hopT -= dt) <= 0 && f.onGround) {
+      f.vy = -150 - Math.random() * 60;
+      f.onGround = false;
+      f.hopT = 4 + Math.random() * 10;
+    }
+
+    // she lays too, and the hand collects hers just the same
+    if (!night && f.state === 'follow' && (f.layT -= dt) <= 0) {
+      f.sitting = true;
+      f.vx = 0;
+      f.sitT += dt;
+      if (f.sitT >= LAY_TIME) {
+        eggs.push({ x: f.x - f.face * 7 });
+        if (hand.state === 'idle') hand.wait = 2;
+        sfx.eggSong();
+        f.sitting = false;
+        f.sitT = 0;
+        f.layT = 45 + Math.random() * 45;
+      }
+    } else if (f.sitting && f.state !== 'follow') {
+      f.sitting = false;
+      f.sitT = 0;
+    }
+
+    f.vy += GRAVITY * dt;
+    f.x = Math.max(8, Math.min(WORLD_W - 8, f.x + f.vx * dt));
+    f.y += f.vy * dt;
+    if (f.y >= GROUND) { f.y = GROUND; f.vy = 0; f.onGround = true; }
+
+    if (f.onGround && !f.flat && Math.abs(f.vx) > 5) {
+      f.headX -= f.vx * dt * f.face;
+      if (f.headX < -3) f.headX = 2;
+    } else {
+      f.headX += (0 - f.headX) * Math.min(1, dt * 12);
+    }
+    f.legT += Math.abs(f.vx) * dt * 0.25;
+    f.wingT += dt * 30;
+    f.flapAnim -= dt;
+  }
+}
+
 // ---------- feathers ----------
-const feathers: { x: number; y: number; vx: number; vy: number; t: number }[] = [];
+const feathers: { x: number; y: number; vx: number; vy: number; t: number; c: string }[] = [];
 function updateFeathers(dt: number) {
   for (const f of feathers) {
     f.t += dt;
@@ -812,7 +1010,8 @@ function drawHud() {
   eggsEl.textContent = String(eggsLaid);
   eggFillEl.style.width = `${Math.round((hen.food / EGG_FOOD) * 100)}%`;
   eggMeterEl.classList.toggle('ready', hen.food >= EGG_FOOD);
-  heartsEl.textContent = '♥'.repeat(Math.max(0, hen.hearts)) + '♡'.repeat(3 - Math.max(0, hen.hearts));
+  flockEl.textContent = String(flock.filter((f) => f.state !== 'gone').length);
+  heartsEl.textContent ='♥'.repeat(Math.max(0, hen.hearts)) + '♡'.repeat(3 - Math.max(0, hen.hearts));
   const d = darkness();
   clockEl.textContent = d > 0.5 ? '☾ night' : clock > DUSK - 10 && d < 0.5 && clock < DAWN ? '☀ dusk soon' : `☀ day ${daysSurvived + 1}`;
   if (bubbleT > 0) {
@@ -837,6 +1036,7 @@ function frame(now: number) {
     updateClock(dt);
     updateHawk(dt);
     updateRaccoons(dt);
+    updateFlock(dt);
   }
   updateBugs(dt);
   updateHand(dt);
@@ -856,15 +1056,20 @@ function frame(now: number) {
     ellipse(e.x, GROUND - 3, 2, 3, '#fff6dc');
     rect(e.x - 1, GROUND - 5, 1, 1, '#fff');
   }
+  for (const f of flock) {
+    if (f.state === 'gone') continue;
+    ellipse(f.x, GROUND + 1, 5, 1, '#0003');
+    drawChicken(f);
+  }
   ellipse(hen.x, GROUND + 1, 5, 1, '#0003'); // shadow
-  drawChicken(hen.x, hen.y, hen.face, BUFF);
+  drawChicken(hen);
   if (hen.sitT > 0) {
     rect(hen.x - 8, hen.y - 24, 16, 2, '#0006');
     rect(hen.x - 8, hen.y - 24, 16 * (hen.sitT / LAY_TIME), 2, '#fff');
   }
   drawBushes();
   drawRunFront();
-  for (const f of feathers) rect(f.x, f.y, 2, 1, BUFF.body);
+  for (const f of feathers) rect(f.x, f.y, 2, 1, f.c);
   drawHawk();
   drawHand();
   ctx.restore();
